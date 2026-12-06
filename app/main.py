@@ -126,18 +126,16 @@ class App:
                 messagebox.showerror('Detector stopped', 'Try another audio input.\n\n' + details)
             else:
                 sequence = self.engine.sequence()
-                if (self.encounter.get() == 'Templar' and len(sequence) == 7
-                        and self.engine.sequence_is_idle()):
-                    # The bundled detector keeps a length floor for the life of
-                    # the process, so it cannot report a shorter retry on its own.
-                    self.reset_listener()
-                else:
-                    if sequence != self.sequence:
-                        self.sequence = sequence
-                        self.order.set(' → '.join(sequence) if sequence else 'Waiting for oracle sequence')
-                        self.paint()
-                    if time.monotonic() - self.started > 20:
-                        self.status.set('Detector running. Waiting for game audio.' if not sequence else 'Oracle sequence received.')
+                if (self.encounter.get() == 'Templar' and len(self.sequence) == 7
+                        and len(sequence) < 7):
+                    # Keep the final order through an incomplete detector write.
+                    sequence = self.sequence
+                if sequence != self.sequence:
+                    self.sequence = sequence
+                    self.order.set(' → '.join(sequence) if sequence else 'Waiting for oracle sequence')
+                    self.paint()
+                if time.monotonic() - self.started > 20:
+                    self.status.set('Detector running. Waiting for game audio.' if not sequence else 'Oracle sequence received.')
         self.root.after(250, self.poll)
 
     def show_overlay(self):
