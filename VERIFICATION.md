@@ -25,3 +25,25 @@ Removed the full subtitle beneath the Oracles heading and the old product name f
 ## Detector source comparison, 2026-11-12
 
 Extracted the original executable's embedded `main`, `model` and `resource_path` Python 3.9 code objects. Compiling source files from upstream revision `65f9c587b0f42f7bb292be5cdf8394ba23393710` with CPython 3.9.13 produced matching bytecode, constants, names, variables and flags recursively, excluding file paths and line-number metadata. That revision is preserved in `third_party/detector-matched/`. The previously pinned later revision has a different encounter prompt. Third-party dependency versions and reproducibility of the complete executable remain unverified.
+
+## Trial diagnostics, 2026-12-06
+
+- Built and opened the windowed executable. Six unit tests passed.
+- Exercised the Tk controls with VB-CABLE. Verified Templar replay, Atheon selection and live start/stop, the error for choosing a microphone for replay, and detector process cleanup after replay and Stop.
+- Two synthetic Templar replays expected `1-2-3` and reported `1-2-6-3`. The built-in test recorded the first mismatch at position 3. A silent replay returned no sequence. The bundled F chime alone returned `2-6` when `2` was expected. This reproduced the extra detection through VB-CABLE with a single chime.
+- These checks used bundled chimes and generated silence. No game-audio trial or hands-off clear was run.
+
+## Windows playback capture, 2026-12-06
+
+- Built and opened the windowed executable. The Windows default playback device was Speakers (Bowers & Wilkins Px7 S2e).
+- The packaged detector captured synthetic chimes played through the Px7 and wrote encounter output for both Templar and Atheon. The Templar sample through the graphical controls produced an extra 6, also seen in the earlier VB-CABLE trial.
+- Exercised both encounter selections with the Px7 through the Tk controls. Start opened the device, Stop exited the worker, and an unavailable device produced a detector error dialog. Ten unit tests passed.
+- These checks verified the playback route using synthetic audio. Destiny 2 encounter audio and raid accuracy remain unverified.
+
+## Audio preview and shot feedback replay, 2026-12-06
+
+- Replayed the recording's HUD at 15 fps. With the additional local notice crop, three sustained matches confirmed the first two shots at 24.47 and 29.13 seconds. The refrain message confirmed the final shot at 31.00 seconds, about 1.17 seconds after the press. The replay found no destruction match before the first shot and no refrain match before the third.
+- The recorded audio produced two identical previews for each wave present. The opening order was `3-6-1`. The next orders were `2-3-4-5`, `6-5-1-7-4`, and `5-6-2-3-1-4`. Two further six-Oracle attempts repeated the last order. The recording did not contain a seven-Oracle wave.
+- The streaming detector reproduced the same sequences when the recording was fed in half-second chunks. This checks recorded game audio. It does not establish live capture timing or aiming from the ledge.
+- The packaged preview worker recovered `3-6-1` from the recorded opening played through VB-CABLE's WASAPI playback endpoint. Verified worker exit and cleanup after stopping it.
+- Sixteen unit tests passed, including repeated audio order validation, rejection of a visual conflict, and retaining a sustained HUD confirmation after its text expires.

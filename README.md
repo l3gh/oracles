@@ -17,17 +17,27 @@ A Windows companion for oracle encounters in Destiny 2's Vault of Glass. Choose 
 
 ## Getting started
 
-[Download ORACLES v0.1.0 for Windows](https://github.com/l3gh/oracles/releases/tag/v0.1.0), extract the ZIP, then open `Oracles.exe`. The download bundles the detector and assets; you do not need Python to run it.
+[ORACLES v0.1.0 for Windows](https://github.com/l3gh/oracles/releases/tag/v0.1.0) supports recording inputs such as VB-CABLE. For direct playback capture, open `dist/Oracles.exe` after building the current source.
 
-1. Route the game's audio to a virtual input, such as [VB-CABLE](https://vb-audio.com/Cable/).
+1. Select your headphones or speakers as the game's output in Windows.
 2. Open ORACLES and choose **Templar** or **Atheon**.
-3. Select the input carrying the game's audio, usually **CABLE Output** with VB-CABLE.
+3. Select the same device marked **(playback)** in ORACLES. If you use [VB-CABLE](https://vb-audio.com/Cable/), you can still select **CABLE Output**.
 4. Select **Start listening**. Allow the detector time to start before beginning the encounter.
 5. Select **Show overlay** to display the map and callouts. Use **Hide overlay** in the main app to hide it.
 
-After a wipe, **Reset after wipe** clears the map and restarts listening on the same input. After a seven-oracle Templar wave, ORACLES also resets automatically when the detector finishes the wave and stops writing callouts.
+The final seven-oracle Templar order stays on the map while you shoot. To start another attempt, select **Reset after wipe**. This clears the map and restarts listening on the same input.
 
-Keep voices and unrelated audio out of the selected input where possible. ORACLES does not configure Windows audio routing for you.
+Playback capture hears everything Windows plays through that device, including voice chat and notifications. Keep unrelated audio away from that device when possible.
+
+### Debug a trial
+
+Select **Save trial diagnostics** before **Start listening** for a live attempt. **Reset after wipe** keeps recording in the same trial folder and starts a fresh detector. When you're done, select **Open trial folder**.
+
+To repeat a recorded attempt, choose the encounter and a playback device or **CABLE Output**, then select **Replay WAV…** and choose a mono or stereo 16-bit PCM WAV. ORACLES plays it through the selected route after a six-second startup delay, listens for five more seconds after playback, and saves the trial automatically.
+
+Select **Test sample** for a quick check with the bundled chimes. The app shows the expected and detected order when they differ and saves the first mismatch in the trace.
+
+Each trial saves `events.jsonl` and a detector log per process under `%LOCALAPPDATA%\ORACLES\trials`. Start with `playback_started` for the audio time origin and `sequence_observed` for detector output. Subtract their `elapsed_s` values to compare a detection with the same point in the WAV, allowing for audio buffering and the app's polling interval. The trace also records resets, playback errors, and detector exits. Trial folders store diagnostic text and the selected WAV's filename. The built-in test also saves its generated WAV.
 
 The overlay is 600 × 330 pixels, positioned 40 pixels from the upper-left corner. It has no border and does not intercept mouse clicks. Borderless or windowed game display may be needed for it to remain visible.
 
@@ -51,7 +61,7 @@ To run the focused tests:
 
 ## Known limitations
 
-ORACLES adds the desktop interface and overlay around an existing audio detector. It does not change that detector's classification logic. Repeated notes and background audio can affect results; a missing or incorrect callout is possible.
+ORACLES uses the supplied detector for recording inputs and adapts its note correlation and encounter timing for playback capture. Repeated notes and background audio can cause missing or incorrect callouts.
 
 Packaged-app checks cover startup, encounter selection, sample audio through VB-CABLE, sequence updates and shutdown. A controlled full-raid accuracy test has not been completed. See [verification notes](VERIFICATION.md) for the exact checks.
 
