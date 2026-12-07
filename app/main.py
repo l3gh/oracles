@@ -1,9 +1,15 @@
+import os
+import sys
 import time
+import traceback
 import tkinter as tk
-from tkinter import ttk, messagebox
+from pathlib import Path
+from tkinter import filedialog, ttk, messagebox
 from PIL import Image, ImageTk
 from engine import Engine, input_devices, resources
+from loopback import PlaybackDevice, capture
 from overlay import Overlay
+from trial import Replay, Trial, build_sample, first_difference
 
 
 class App:
@@ -13,6 +19,11 @@ class App:
         self.started = 0
         self.overlay = None
         self.devices = []
+        self.trial = None
+        self.replay = None
+        self.last_trial = None
+        self.last_raw = None
+        self.expected_sample = None
         root.title('Oracles')
         root.geometry('760x650')
         root.minsize(600, 520)
@@ -37,7 +48,8 @@ class App:
         self.device.pack(side='left', fill='x', expand=True)
         self.refresh_button = ttk.Button(row, text='Refresh', command=self.refresh)
         self.refresh_button.pack(side='left', padx=(8, 0))
-        ttk.Label(frame, text='Route game audio to a virtual input, then select it here.', wraplength=660).pack(anchor='w')
+        ttk.Label(frame, text='Select your headphones or speakers to listen to their playback.',
+                  wraplength=660).pack(anchor='w')
         actions = ttk.Frame(frame)
         actions.pack(fill='x', pady=16)
         self.start_button = ttk.Button(actions, text='Start listening', command=self.start)
@@ -49,6 +61,20 @@ class App:
         self.reset_button.pack(side='left', padx=(0, 8))
         self.overlay_button = ttk.Button(actions, text='Show overlay', command=self.show_overlay)
         self.overlay_button.pack(side='left')
+        diagnostics = ttk.Frame(frame)
+        diagnostics.pack(fill='x', pady=(0, 12))
+        self.record_trial = tk.BooleanVar()
+        self.record_button = ttk.Checkbutton(diagnostics, text='Save trial diagnostics',
+                                             variable=self.record_trial)
+        self.record_button.pack(side='left')
+        self.replay_button = ttk.Button(diagnostics, text='Replay WAV…', command=self.choose_replay)
+        self.replay_button.pack(side='left', padx=8)
+        self.sample_button = ttk.Button(diagnostics, text='Test sample',
+                                        command=lambda: self.start(sample=True))
+        self.sample_button.pack(side='left', padx=(0, 8))
+        self.trial_button = ttk.Button(diagnostics, text='Open trial folder',
+                                       command=self.open_trial, state='disabled')
+        self.trial_button.pack(side='left')
         self.status = tk.StringVar(value='Choose an encounter and audio input to begin.')
         ttk.Label(frame, textvariable=self.status, wraplength=660).pack(anchor='w')
         self.order = tk.StringVar(value='Waiting for oracle sequence')
@@ -65,10 +91,11 @@ class App:
         previous = self.device.get()
         try:
             self.devices = input_devices()
-            names = [f'{name}  [{i}]' for i, name in self.devices]
+            names = [f'{name}  [{device.index if isinstance(device, PlaybackDevice) else device}]'
+                     for device, name in self.devices]
             self.device['values'] = names
             if names:
-                selected = names.index(previous) if previous in names else next((i for i, s in enumerate(names) if 'CABLE Output' in s), 0)
+                selected = names.index(previous) if previous in names else 0
                 self.device.current(selected)
             else:
                 self.device.set('')
@@ -82,17 +109,61 @@ class App:
         self.order.set('Waiting for oracle sequence')
         self.paint()
 
-    def start(self):
+    def choose_replay(self):
+        path = filedialog.askopenfilename(filetypes=[('PCM WAV audio', '*.wav')])
+        if path:
+            self.start(recording=path)
+
+    def open_trial(self):
+        if self.last_trial:
+            try:
+                os.startfile(self.last_trial)
+            except OSError as exc:
+                messagebox.showerror('Could not open trial folder', str(exc))
+
+    def trace(self, event, **details):
+        if self.trial:
+            try:
+                self.trial.record(event, **details)
+            except OSError as exc:
+                self.trial = None
+                messagebox.showerror('Could not save trial diagnostics', str(exc))
+
+    def start(self, recording=None, restarting=False, sample=False):
         index = self.device.current()
         if not 0 <= index < len(self.devices):
             messagebox.showerror('Select audio input', 'Choose an available game audio input first.')
             return
         self.change_encounter()
+        encounter = self.encounter.get().lower()
+        device, name = self.devices[index]
         try:
-            self.engine.start(self.encounter.get().lower(), self.devices[index][0])
+            if not restarting and (recording or sample or self.record_trial.get()):
+                device_id = device.index if isinstance(device, PlaybackDevice) else device
+                self.trial = Trial(encounter, {'id': device_id, 'name': name},
+                                   'sample.wav' if sample else recording)
+                self.last_trial = self.trial.folder
+                self.trial_button['state'] = 'normal'
+            if sample:
+                recording = self.trial.folder / 'sample.wav'
+                build_sample(resources() / 'samples', recording)
+                self.expected_sample = {
+                    'templar': ['1', '2', '3'],
+                    'atheon': ['3', '5', '2'],
+                }[encounter]
+                self.trace('sample_expected', order=self.expected_sample)
+            if recording:
+                self.replay = Replay(recording, name, device)
+            self.engine.start(encounter, device)
         except Exception as exc:
+            self.trace('start_failed', error=str(exc))
+            self.stop(reason='start_failed')
             messagebox.showerror('Could not start', str(exc))
             return
+        self.trace('detector_started', pid=self.engine.process.pid)
+        self.last_raw = None
+        if recording:
+            self.replay.thread.start()
         self.started = time.monotonic()
         self.status.set('Starting detector…')
         self.start_button['state'] = 'disabled'
@@ -101,31 +172,83 @@ class App:
         self.encounter['state'] = 'disabled'
         self.device['state'] = 'disabled'
         self.refresh_button['state'] = 'disabled'
+        self.record_button['state'] = 'disabled'
+        self.replay_button['state'] = 'disabled'
+        self.sample_button['state'] = 'disabled'
 
-    def stop(self):
-        self.engine.stop()
+    def stop(self, reason='user_stop', restarting=False):
+        if not restarting and self.replay:
+            self.replay.cancel.set()
+            for event, at, details in self.replay.pending():
+                self.trace(event, at=at, **details)
+            self.replay = None
+        if self.engine.process:
+            self.trace('detector_stopping', pid=self.engine.process.pid, reason=reason,
+                       raw_sequence=self.engine.raw_sequence())
+        try:
+            self.engine.stop(self.trial.folder if self.trial else None)
+        except OSError as exc:
+            messagebox.showerror('Could not save detector log', str(exc))
+        if not restarting:
+            self.trace('trial_finished', reason=reason)
+            self.trial = None
+            self.expected_sample = None
         self.start_button['state'] = 'normal'
         self.stop_button['state'] = 'disabled'
         self.reset_button['state'] = 'disabled'
         self.encounter['state'] = 'readonly'
         self.device['state'] = 'readonly'
         self.refresh_button['state'] = 'normal'
+        self.record_button['state'] = 'normal'
+        self.replay_button['state'] = 'normal'
+        self.sample_button['state'] = 'normal'
         self.status.set('Stopped. Choose settings or start again.')
 
-    def reset_listener(self):
-        self.stop()
-        self.start()
+    def reset_listener(self, reason='wipe_reset'):
+        self.stop(reason=reason, restarting=True)
+        self.start(restarting=True)
+
+    def poll_replay(self):
+        if not self.replay:
+            return
+        for event, at, details in self.replay.pending():
+            self.trace(event, at=at, **details)
+            if event == 'playback_started':
+                self.status.set(f'Replaying WAV through {self.replay.output_name}.')
+            elif event == 'playback_failed':
+                self.stop(reason=event)
+                messagebox.showerror('WAV playback failed', details['error'])
+                return
+            elif event == 'replay_finished':
+                status = 'Replay finished. Open the trial folder for diagnostics.'
+                if self.expected_sample:
+                    actual = self.engine.parse_sequence(self.engine.raw_sequence())
+                    difference = first_difference(self.expected_sample, actual)
+                    self.trace('sample_result', order=actual, first_difference=difference)
+                    observed = '-'.join(actual) or 'no sequence'
+                    expected = '-'.join(self.expected_sample)
+                    status = (f'Sample passed. Detected {observed}.' if difference is None else
+                              f'Sample failed. Expected {expected}, detected {observed}.')
+                self.stop(reason=event)
+                self.status.set(status)
+                return
 
     def poll(self):
         process = self.engine.process
         if process:
             if process.poll() is not None:
                 details = self.engine.error()
-                self.stop()
+                self.trace('detector_exited', pid=process.pid, exit_code=process.returncode,
+                           log_tail=details)
+                self.stop(reason='detector_exited')
                 self.status.set('Detector stopped unexpectedly. Check the selected audio input.')
                 messagebox.showerror('Detector stopped', 'Try another audio input.\n\n' + details)
             else:
-                sequence = self.engine.sequence()
+                raw = self.engine.raw_sequence()
+                sequence = self.engine.parse_sequence(raw)
+                if raw != self.last_raw:
+                    self.trace('sequence_observed', raw=raw, order=sequence)
+                    self.last_raw = raw
                 if (self.encounter.get() == 'Templar' and len(self.sequence) == 7
                         and len(sequence) < 7):
                     # Keep the final order through an incomplete detector write.
@@ -136,6 +259,7 @@ class App:
                     self.paint()
                 if time.monotonic() - self.started > 20:
                     self.status.set('Detector running. Waiting for game audio.' if not sequence else 'Oracle sequence received.')
+        self.poll_replay()
         self.root.after(250, self.poll)
 
     def show_overlay(self):
@@ -176,11 +300,21 @@ class App:
                     canvas.create_text(x,y,text=str(i+1),fill='white',font=('Segoe UI',10,'bold'))
 
     def close(self):
-        self.engine.stop()
+        self.stop(reason='window_closed')
         self.root.destroy()
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == '--playback-detector':
+        source, encounter, index, name = sys.argv[2:]
+        with open('detector.log', 'a', encoding='utf-8', buffering=1) as log:
+            sys.stdout = sys.stderr = log
+            try:
+                capture(Path(source), encounter, int(index), name)
+            except Exception:
+                traceback.print_exc()
+                sys.exit(1)
+        sys.exit(0)
     root = tk.Tk()
     App(root)
     root.mainloop()
