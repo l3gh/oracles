@@ -81,7 +81,7 @@ The detector has been checked with synthetic chimes and with recorded Templar au
 
 ## Credits
 
-ORACLES is maintained by [Leah / l3gh](https://github.com/l3gh), with a new graphical launcher, integrated overlay and single-executable packaging.
+ORACLES is maintained by [l3gh](https://github.com/l3gh), with a new graphical launcher, integrated overlay and single-executable packaging.
 
 The audio detector comes from **[Prophet](https://github.com/PyrexPi/prophet), created by [PyrexPi](https://github.com/PyrexPi)**. Thanks also to upstream contributors [dracco1993](https://github.com/dracco1993) and [moverholt5](https://github.com/moverholt5). ORACLES is a separate project and is not presented as their official release.
 
