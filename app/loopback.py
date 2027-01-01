@@ -39,41 +39,61 @@ def mono_at_detector_rate(data, channels, rate):
     return resample_poly(samples, RATE // divisor, rate // divisor)
 
 
-def reference_notes(source):
+CHIME = round(0.85 * RATE)
+SEPARATION = RATE // 2
+MATCH = 0.3
+
+
+def chime_band(samples):
+    """Keep the overtones that stand out from game rumble and hiss."""
+    from scipy.signal import butter, sosfilt
+
+    return sosfilt(butter(2, (1000, 3000), 'bandpass', fs=RATE, output='sos'), samples)
+
+
+def reference_notes(source, names):
+    """Return each note's opening as a unit-energy template."""
     notes = {}
-    for note in 'CDEFGAB':
+    for note in names:
         with wave.open(str(source / 'samples' / f'{note}.wav'), 'rb') as sample:
             samples = mono_at_detector_rate(sample.readframes(sample.getnframes()),
                                             sample.getnchannels(), sample.getframerate())
-        notes[note] = samples / samples.max()
+        samples = chime_band(samples)[:CHIME]
+        notes[note] = samples / (samples @ samples) ** 0.5
     return notes
 
 
 def detect_notes(samples, references):
+    """Name the chimes that start in samples[SEPARATION:-(CHIME + SEPARATION)].
+
+    Chimes share overtones, so one played note also resembles its neighbors.
+    Scores are normalized for volume and only the best match around an onset counts.
+    """
     import numpy as np
+    from scipy.ndimage import maximum_filter1d
     from scipy.signal import correlate
 
-    peak = samples.max()
-    if peak <= 0:
-        return []
-    samples = samples / peak
-    times, notes = [], []
-    for note, reference in references.items():
-        hits = np.flatnonzero(correlate(samples, reference) >= 500)
-        seconds = np.unique(hits // RATE)
-        times.extend(seconds)
-        notes.extend([note] * len(seconds))
-    return [notes[i] for i in np.argsort(times)]
+    samples = chime_band(samples)
+    energy = np.concatenate(([0], np.cumsum(samples ** 2)))
+    level = np.sqrt(np.maximum(energy[CHIME:] - energy[:-CHIME], 1))
+    scores = np.array([correlate(samples, reference, mode='valid')
+                       for reference in references.values()]) / level
+    best = scores.max(axis=0)
+    onsets = np.flatnonzero((best >= MATCH)
+                            & (best == maximum_filter1d(best, 2 * SEPARATION + 1)))
+    onsets = onsets[(onsets >= SEPARATION) & (onsets < best.size - SEPARATION)]
+    names = list(references)
+    return [names[i] for i in scores[:, onsets].argmax(axis=0)]
 
 
 def capture(source, encounter, index, name):
     import numpy as np
     import pyaudiowpatch as audio
 
-    references = reference_notes(source)
     mapping = json.loads((source / f'{encounter}.json').read_text())
+    references = reference_notes(source, mapping)
     timeout = 16 if encounter == 'templar' else 10
-    blocks, order = [], []
+    samples, order = np.zeros(SEPARATION), []
     longest = 0
     last_note = monotonic()
     destination = Path('sequence.txt')
@@ -89,16 +109,18 @@ def capture(source, encounter, index, name):
             print(f'Listening to {name}', flush=True)
             while stream.is_active():
                 data = stream.read(frames, exception_on_overflow=False)
-                blocks.append(mono_at_detector_rate(data, channels, rate))
-                if len(blocks) < 10:
+                samples = np.concatenate((samples, mono_at_detector_rate(data, channels, rate)))
+                checked = samples.size - CHIME + 1 - 2 * SEPARATION
+                if checked <= 0:
                     continue
-                detected = detect_notes(np.concatenate(blocks), references)
+                detected = detect_notes(samples, references)
+                samples = samples[checked:]
+                if monotonic() - last_note >= timeout:
+                    order = []
                 new_order = list(dict.fromkeys(order + detected))
                 if len(new_order) > len(order):
                     longest = max(longest, len(new_order))
                     last_note = monotonic()
                 order = new_order
-                if monotonic() - last_note >= timeout:
-                    blocks, order = [], []
-                elif order and len(order) >= longest:
+                if order and len(order) >= longest:
                     destination.write_text('-'.join(str(mapping[note]) for note in order))

@@ -2,7 +2,7 @@
 
 ## ORACLES
 
-Leah / [l3gh](https://github.com/l3gh) maintains ORACLES. Changes made in November 2026 include the graphical encounter and input selection, hidden detector lifecycle management, integrated sequence display, compact click-through overlay and Windows executable packaging. The underlying audio classification has not been rewritten.
+Leah / [l3gh](https://github.com/l3gh) maintains ORACLES. Changes made in November 2026 include the graphical encounter and input selection, hidden detector lifecycle management, integrated sequence display, compact click-through overlay and Windows executable packaging. The supplied detector executable is unchanged. Since v0.2.0, inputs marked **(playback)** use a detector written for ORACLES that keeps the upstream note samples, encounter mappings and timing.
 
 ## Upstream audio detector
 
