@@ -31,7 +31,7 @@ Extracted the original executable's embedded `main`, `model` and `resource_path`
 - Built and opened the windowed executable. Six unit tests passed.
 - Exercised the Tk controls with VB-CABLE. Verified Templar replay, Atheon selection and live start/stop, the error for choosing a microphone for replay, and detector process cleanup after replay and Stop.
 - Two synthetic Templar replays expected `1-2-3` and reported `1-2-6-3`. The built-in test recorded the first mismatch at position 3. A silent replay returned no sequence. The bundled F chime alone returned `2-6` when `2` was expected. This reproduced the extra detection through VB-CABLE with a single chime.
-- These checks used bundled chimes and generated silence. No game-audio trial or hands-off clear was run.
+- These checks used bundled chimes and generated silence. No game-audio trial was run.
 
 ## Windows playback capture, 2026-12-06
 
@@ -40,10 +40,33 @@ Extracted the original executable's embedded `main`, `model` and `resource_path`
 - Exercised both encounter selections with the Px7 through the Tk controls. Start opened the device, Stop exited the worker, and an unavailable device produced a detector error dialog. Ten unit tests passed.
 - These checks verified the playback route using synthetic audio. Destiny 2 encounter audio and raid accuracy remain unverified.
 
-## Audio preview and shot feedback replay, 2026-12-06
+## Extra oracle fix, 2027-01-01
 
-- Replayed the recording's HUD at 15 fps. With the additional local notice crop, three sustained matches confirmed the first two shots at 24.47 and 29.13 seconds. The refrain message confirmed the final shot at 31.00 seconds, about 1.17 seconds after the press. The replay found no destruction match before the first shot and no refrain match before the third.
-- The recorded audio produced two identical previews for each wave present. The opening order was `3-6-1`. The next orders were `2-3-4-5`, `6-5-1-7-4`, and `5-6-2-3-1-4`. Two further six-Oracle attempts repeated the last order. The recording did not contain a seven-Oracle wave.
-- The streaming detector reproduced the same sequences when the recording was fed in half-second chunks. This checks recorded game audio. It does not establish live capture timing or aiming from the ledge.
-- The packaged preview worker recovered `3-6-1` from the recorded opening played through VB-CABLE's WASAPI playback endpoint. Verified worker exit and cleanup after stopping it.
-- Sixteen unit tests passed, including repeated audio order validation, rejection of a visual conflict, and retaining a sustained HUD confirmation after its text expires.
+**Cause.** The playback detector scaled the audio by its loudest sample, then accepted every note whose raw correlation reached a fixed value of 500. The F and G chimes share overtones and score 557 against each other, so one of them always reported both. On Templar that added 6 after 2, or 2 after 6. On Atheon it mixed 5 and 6.
+
+**Fix.** The playback detector now filters to 1000-3000 Hz, scores each note on a scale that ignores volume, and keeps only the best match within half a second of an onset. Each part of the stream is checked once. The encounter timing is unchanged.
+
+Synthetic checks, using the bundled chimes:
+
+- Every chime alone gave only its own oracle, on both encounters. The old code failed for F and G on both.
+- 170 of 170 random orders were correct on the final detector. They covered 1 to 7 chimes, both encounters, spacing from 1.0 to 2.25 seconds, volume from 0.1% to 100%, and added white or pink noise up to 5 dB louder than the chimes.
+- On a smaller set without added noise, the old code got 5 of 19 orders right.
+- The new regression tests in `tests/test_loopback.py` fail on the old code and pass on the new code. Nine unit tests passed.
+
+Recorded game audio, replayed through the detector code without the app:
+
+- 20 recorded Templar waves of three to six oracles were checked against the game's own repeat of each order. The fixed detector got 20 right and the old code got 12. One of them was an opening wave the old code read as `2-6-1-3` instead of `6-1-3`.
+- Nine of those waves, and some of the audio without chimes, were also used to choose the filter. The other 11 waves were not.
+- About seven more waves, all from one long and noisy recording, were left out because fight noise hid at least one note in both plays. ORACLES misses notes in waves like those.
+- About 2.1 hours of other recorded audio produced no callouts.
+- The recordings contain no Atheon encounter and no seven-oracle wave. They stay private and are not in this repository.
+
+Packaged Windows app, using synthetic chimes through VB-CABLE:
+
+- **Test sample** passed on the playback input with `1-2-3` for Templar and `3-5-2` for Atheon.
+- Live listening showed `3-6-1`. After **Reset after wipe** cleared the map, it showed `7-4-1-3-6-5-2`. On the overlay, the large Templar numbers matched the shooting order and the small badges matched the positions.
+- Stop, Reset and closing the window while listening left no detector processes. This was checked for both detectors on close.
+- Choosing a microphone for **Test sample** and ending the detector process each showed an error dialog.
+- The original detector, used for inputs without **(playback)**, still adds the extra oracle. It gave `1-2-6-3` and `3-5-6-2` for the same samples. It is a fixed executable and was not changed.
+
+**Not tested.** No live raid was run with this version. Accuracy during a fight, Atheon game audio, seven-oracle game audio, a clean PC and antivirus reputation are unverified. The executable is not signed.
